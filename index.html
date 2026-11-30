@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-type="software" data-radius="sharp" data-buttons="solid">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="page-type" content="software" />
+  <meta name="site-kind" content="software" />
+  <meta name="description" content="Painel de controle e inspetor HTTP para a API REST de tarefas escrita em Go." />
+  <meta name="theme-color" content="#F6F7F9" />
+  <title>Tarefas API · Servidor REST em Go</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <a href="#painel-principal" class="skip-link">Pular para o painel de tarefas</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">GO</span>
+        <div class="brand-text">
+          <span class="brand-name">tarefas-api</span>
+          <span class="brand-meta">net/http · encoding/json · sync.Mutex</span>
+        </div>
+      </div>
+
+      <div class="header-status">
+        <span class="endpoint-badge" id="status-conexao">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>localhost:8081</span>
+        </span>
+        <a href="/tarefas" target="_blank" rel="noopener" class="btn btn-secondary">
+          Abrir /tarefas
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="painel-principal" class="main-content">
+    <div class="wrap">
+      <section class="intro-bar" aria-labelledby="titulo-pagina">
+        <div class="intro-copy">
+          <h1 id="titulo-pagina">API REST de tarefas em Go</h1>
+          <p>Servidor HTTP concorrente em binário único com persistência local e resposta JSON em tempo real.</p>
+        </div>
+
+        <dl class="metrics-strip" aria-label="Indicadores da API">
+          <div class="metric">
+            <dt>Total</dt>
+            <dd id="stat-total">0</dd>
+          </div>
+          <div class="metric">
+            <dt>Pendentes</dt>
+            <dd id="stat-pendentes" class="tone-amber">0</dd>
+          </div>
+          <div class="metric">
+            <dt>Concluídas</dt>
+            <dd id="stat-concluidas" class="tone-green">0</dd>
+          </div>
+          <div class="metric">
+            <dt>Latência</dt>
+            <dd id="stat-latencia" class="tone-go">-- ms</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="workspace-grid" aria-label="Gerenciador e inspetor JSON">
+        <!-- Coluna 1: Controle de Tarefas -->
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Fila de tarefas</h2>
+            <div class="filter-group" role="tablist" aria-label="Filtrar tarefas">
+              <button type="button" class="filter-tab active" data-filter="todas" aria-selected="true">Todas</button>
+              <button type="button" class="filter-tab" data-filter="pendentes" aria-selected="false">Pendentes</button>
+              <button type="button" class="filter-tab" data-filter="concluidas" aria-selected="false">Concluídas</button>
+            </div>
+          </div>
+
+          <form id="form-tarefa" class="create-form">
+            <label for="input-titulo" class="sr-only">Título da nova tarefa</label>
+            <input
+              type="text"
+              id="input-titulo"
+              name="titulo"
+              placeholder="Nova tarefa (ex: Validar goroutines no handler)..."
+              autocomplete="off"
+              required
+            />
+            <button type="submit" class="btn btn-primary">Criar tarefa</button>
+          </form>
+
+          <ul id="lista-tarefas" class="task-list" aria-live="polite"></ul>
+
+          <div id="empty-state" class="empty-state hidden">
+            <p>Nenhuma tarefa registrada neste filtro.</p>
+          </div>
+        </div>
+
+        <!-- Coluna 2: Inspetor HTTP & JSON ao Vivo -->
+        <aside class="panel inspector-panel" aria-labelledby="titulo-inspetor">
+          <div class="panel-header">
+            <h2 id="titulo-inspetor">Resposta HTTP / JSON</h2>
+            <button type="button" id="btn-recarregar" class="btn btn-ghost">Atualizar GET</button>
+          </div>
+
+          <div class="http-bar" aria-live="polite">
+            <span class="http-method" id="http-method">GET</span>
+            <code class="http-path" id="http-path">/tarefas</code>
+            <span class="http-status" id="http-status">200 OK</span>
+          </div>
+
+          <pre class="json-viewer" id="json-output" tabindex="0">[]</pre>
+
+          <div class="cli-hint">
+            <span class="cli-label">CLI equivalente:</span>
+            <code id="cli-command">./tarefas.exe listar</code>
+          </div>
+        </aside>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <span>Go Standard Library · embed.FS + net/http</span>
+      <span id="feedback-status" role="status" aria-live="polite">Pronto</span>
+    </div>
+  </footer>
+
+  <script>
+    let todasTarefas = [];
+    let filtroAtual = 'todas';
+
+    const listaEl = document.getElementById('lista-tarefas');
+    const emptyEl = document.getElementById('empty-state');
+    const jsonOutputEl = document.getElementById('json-output');
+    const feedbackEl = document.getElementById('feedback-status');
+
+    function escaparHTML(texto) {
+      const div = document.createElement('div');
+      div.textContent = texto;
+      return div.innerHTML;
+    }
+
+    function registrarTelemetria(metodo, rota, statusTexto, dadosJson, latenciaMs, comandoCli) {
+      document.getElementById('http-method').textContent = metodo;
+      document.getElementById('http-method').dataset.method = metodo;
+      document.getElementById('http-path').textContent = rota;
+      document.getElementById('http-status').textContent = statusTexto;
+      document.getElementById('cli-command').textContent = comandoCli;
+      document.getElementById('stat-latencia').textContent = `${latenciaMs.toFixed(1)} ms`;
+      jsonOutputEl.textContent = JSON.stringify(dadosJson, null, 2);
+      feedbackEl.textContent = `${metodo} ${rota} · ${statusTexto} (${latenciaMs.toFixed(1)} ms)`;
+    }
+
+    function atualizarContadores() {
+      const total = todasTarefas.length;
+      const concluidas = todasTarefas.filter(t => t.feita).length;
+      const pendentes = total - concluidas;
+
+      document.getElementById('stat-total').textContent = total;
+      document.getElementById('stat-pendentes').textContent = pendentes;
+      document.getElementById('stat-concluidas').textContent = concluidas;
+    }
+
+    function renderizarLista() {
+      const filtradas = todasTarefas.filter(t => {
+        if (filtroAtual === 'pendentes') return !t.feita;
+        if (filtroAtual === 'concluidas') return t.feita;
+        return true;
+      });
+
+      if (filtradas.length === 0) {
+        listaEl.innerHTML = '';
+        emptyEl.classList.remove('hidden');
+        return;
+      }
+
+      emptyEl.classList.add('hidden');
+      listaEl.innerHTML = filtradas.map(t => `
+        <li class="task-row ${t.feita ? 'is-done' : ''}">
+          <label class="checkbox-wrap" aria-label="Marcar tarefa ${t.id} como ${t.feita ? 'pendente' : 'concluída'}">
+            <input type="checkbox" ${t.feita ? 'checked' : ''} onchange="alternarTarefa(${t.id})" />
+            <span class="checkbox-box" aria-hidden="true"></span>
+          </label>
+
+          <button type="button" class="task-body" onclick="alternarTarefa(${t.id})">
+            <span class="task-id">#${String(t.id).padStart(2, '0')}</span>
+            <span class="task-title">${escaparHTML(t.titulo)}</span>
+          </button>
+
+          <span class="task-state ${t.feita ? 'state-done' : 'state-open'}">
+            ${t.feita ? 'Concluída' : 'Pendente'}
+          </span>
+
+          <button
+            type="button"
+            class="btn-remove"
+            onclick="removerTarefa(${t.id})"
+            aria-label="Excluir tarefa ${t.id}"
+            title="Excluir tarefa"
+          >
+            Excluir
+          </button>
+        </li>
+      `).join('');
+    }
+
+    async function sincronizarLista(telemetriaCustomizada = null) {
+      const inicio = performance.now();
+      const resposta = await fetch('/tarefas');
+      todasTarefas = await resposta.json();
+      const latencia = performance.now() - inicio;
+
+      atualizarContadores();
+      renderizarLista();
+
+      if (telemetriaCustomizada) {
+        registrarTelemetria(
+          telemetriaCustomizada.metodo,
+          telemetriaCustomizada.rota,
+          telemetriaCustomizada.status,
+          telemetriaCustomizada.payload,
+          telemetriaCustomizada.latencia,
+          telemetriaCustomizada.cli
+        );
+      } else {
+        registrarTelemetria('GET', '/tarefas', `${resposta.status} OK`, todasTarefas, latencia, './tarefas.exe listar');
+      }
+    }
+
+    document.getElementById('form-tarefa').addEventListener('submit', async (evento) => {
+      evento.preventDefault();
+      const input = document.getElementById('input-titulo');
+      const titulo = input.value.trim();
+      if (!titulo) return;
+
+      const inicio = performance.now();
+      const resposta = await fetch('/tarefas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ titulo, feita: false })
+      });
+      const latencia = performance.now() - inicio;
+
+      if (resposta.ok) {
+        const criada = await resposta.json();
+        input.value = '';
+        await sincronizarLista({
+          metodo: 'POST',
+          rota: '/tarefas',
+          status: '201 Created',
+          payload: criada,
+          latencia,
+          cli: `./tarefas.exe add "${titulo}"`
+        });
+      }
+    });
+
+    async function alternarTarefa(id) {
+      const inicio = performance.now();
+      const resposta = await fetch(`/tarefas/${id}`, { method: 'PATCH' });
+      const latencia = performance.now() - inicio;
+
+      if (resposta.ok) {
+        const atualizada = await resposta.json();
+        await sincronizarLista({
+          metodo: 'PATCH',
+          rota: `/tarefas/${id}`,
+          status: '200 OK',
+          payload: atualizada,
+          latencia,
+          cli: `./tarefas.exe ok ${id}`
+        });
+      }
+    }
+
+    async function removerTarefa(id) {
+      const inicio = performance.now();
+      const resposta = await fetch(`/tarefas/${id}`, { method: 'DELETE' });
+      const latencia = performance.now() - inicio;
+
+      if (resposta.ok) {
+        await sincronizarLista({
+          metodo: 'DELETE',
+          rota: `/tarefas/${id}`,
+          status: '204 No Content',
+          payload: { removida: id, status: 'ok' },
+          latencia,
+          cli: `./tarefas.exe del ${id}`
+        });
+      }
+    }
+
+    document.getElementById('btn-recarregar').addEventListener('click', () => {
+      sincronizarLista();
+    });
+
+    document.querySelectorAll('.filter-tab').forEach(botao => {
+      botao.addEventListener('click', () => {
+        document.querySelectorAll('.filter-tab').forEach(b => {
+          b.classList.remove('active');
+          b.setAttribute('aria-selected', 'false');
+        });
+        botao.classList.add('active');
+        botao.setAttribute('aria-selected', 'true');
+        filtroAtual = botao.dataset.filter;
+        renderizarLista();
+      });
+    });
+
+    sincronizarLista();
+  </script>
+</body>
+</html>
